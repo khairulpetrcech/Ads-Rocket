@@ -122,6 +122,13 @@ export default async function handler(req: any, res: any) {
         return res.status(401).json({ error: 'Unauthorized' });
     }
 
+    // 8AM Telegram report feature is disabled by default.
+    // Set ENABLE_TELEGRAM_DAILY_REPORTS=true to re-enable this endpoint intentionally.
+    if (process.env.ENABLE_TELEGRAM_DAILY_REPORTS !== 'true') {
+        console.log('[Cron] Telegram daily reports disabled');
+        return res.status(200).json({ success: true, disabled: true, message: 'Telegram daily reports disabled' });
+    }
+
     try {
         console.log(`[Cron] Daily scheduled run at ${new Date().toISOString()}`);
 

@@ -128,7 +128,7 @@ const Settings: React.FC = () => {
     setLocalSettings(cleanSettings);
     updateSettings(cleanSettings);
 
-    // Also save Telegram settings to Supabase for daily cron (analysis_schedules table)
+    // Save Telegram settings to Supabase for bot usage, but keep the 8AM daily report disabled.
     // IMPORTANT: Use userId (FB user ID) to match what Connect.tsx saves
     if (cleanSettings.telegramBotToken && cleanSettings.telegramChatId && settings.userId) {
       try {
@@ -142,16 +142,16 @@ const Settings: React.FC = () => {
             telegramBotToken: cleanSettings.telegramBotToken,
             telegramChatId: cleanSettings.telegramChatId,
             scheduleTime: '08:00',
-            isEnabled: true,
+            isEnabled: false,
             // Add default campaign settings for Telegram bot launch
             pageId: cleanSettings.defaultPageId,
             pixelId: cleanSettings.defaultPixelId,
             websiteUrl: cleanSettings.defaultWebsiteUrl
           })
         });
-        console.log('Telegram settings saved to analysis_schedules for daily cron (userId:', settings.userId, ')');
+        console.log('Telegram settings saved with 8AM daily report disabled (userId:', settings.userId, ')');
       } catch (err) {
-        console.warn('Failed to save Telegram settings for daily reports:', err);
+        console.warn('Failed to save Telegram settings for bot usage:', err);
       }
     }
 
