@@ -1,21 +1,21 @@
 
-import React, { createContext, useContext, useState, useEffect, PropsWithChildren, useRef } from 'react';
+import React, { createContext, useContext, useState, useEffect, PropsWithChildren, useRef, lazy, Suspense } from 'react';
 import { HashRouter, Routes, Route, Navigate } from 'react-router-dom';
 import Layout from './components/Layout';
 import LoginPage from './pages/Login';
 import ConnectPage from './pages/Connect';
-import Dashboard from './pages/Dashboard';
-import SettingsPage from './pages/Settings';
-import CreateCampaign from './pages/CreateCampaign';
-import RapidCreator from './pages/RapidCreator';
-import CommentTemplates from './pages/CommentTemplates';
-import EpicPoster from './pages/EpicPoster';
-import EpicVideo from './pages/EpicVideo';
-import AiAssistant from './pages/AiAssistant';
-import Report from './pages/Report';
-import FlowSOP from './pages/FlowSOP';
-import LogPage from './pages/Log';
-import AdminPage from './pages/Admin';
+const Dashboard = lazy(() => import('./pages/Dashboard'));
+const SettingsPage = lazy(() => import('./pages/Settings'));
+const CreateCampaign = lazy(() => import('./pages/CreateCampaign'));
+const RapidCreator = lazy(() => import('./pages/RapidCreator'));
+const CommentTemplates = lazy(() => import('./pages/CommentTemplates'));
+const EpicPoster = lazy(() => import('./pages/EpicPoster'));
+const EpicVideo = lazy(() => import('./pages/EpicVideo'));
+const AiAssistant = lazy(() => import('./pages/AiAssistant'));
+const Report = lazy(() => import('./pages/Report'));
+const FlowSOP = lazy(() => import('./pages/FlowSOP'));
+const LogPage = lazy(() => import('./pages/Log'));
+const AdminPage = lazy(() => import('./pages/Admin'));
 import { UserSettings, AiProvider, GlobalProcess } from './types';
 import { initFacebookSdk, isSecureContext } from './services/metaService';
 import { Loader2, Key } from 'lucide-react';
@@ -369,6 +369,7 @@ const App: React.FC = () => {
     <AppContext.Provider value={{ settings, updateSettings, isAuthenticated, login, logout, loading, reselectApiKey, globalProcess, setGlobalProcess }}>
       <ToastProvider>
         <HashRouter>
+          <Suspense fallback={<div className="min-h-screen bg-slate-50 flex items-center justify-center"><Loader2 className="w-8 h-8 animate-spin text-indigo-600" /></div>}>
           <Routes>
             <Route path="/login" element={
               isAuthenticated ? <Navigate to="/connect" replace /> : <LoginPage />
@@ -400,6 +401,7 @@ const App: React.FC = () => {
 
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
+          </Suspense>
           <GenerationProgress />
         </HashRouter>
       </ToastProvider>

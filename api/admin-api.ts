@@ -11,6 +11,7 @@
  * POST /api/admin-api?action=log-campaign (body: {fbUserId, fbUserName, campaignName, objective, mediaType, adAccountId, id})
  * POST /api/admin-api?action=allow-user (body: {fbId}) — requires admin auth
  * POST /api/admin-api?action=disallow-user (body: {fbId}) — requires admin auth
+ * POST /api/admin-api?action=set-expiry (body: {fbId, expiresAt: ISO | null}) — requires admin auth
  */
 
 import { createClient } from '@supabase/supabase-js';
@@ -46,6 +47,23 @@ export default async function handler(req: any, res: any) {
             return handleSetUserAllowed(req, res, action === 'allow-user');
         } catch (error: any) {
             console.error('[Admin API] Allow/Disallow Error:', error);
+            return res.status(500).json({ error: error.message || 'Internal server error' });
+        }
+    }
+
+    // Set user subscription expiry — requires admin auth
+    if (action === 'set-expiry') {
+        const authHeader = req.headers.authorization;
+        if (!authHeader || authHeader !== `Bearer ${ADMIN_PASSWORD}`) {
+            return res.status(401).json({ error: 'Unauthorized' });
+        }
+        if (req.method !== 'POST') {
+            return res.status(405).json({ error: 'Method not allowed. Use POST.' });
+        }
+        try {
+            return handleSetExpiry(req, res);
+        } catch (error: any) {
+            console.error('[Admin API] Set Expiry Error:', error);
             return res.status(500).json({ error: error.message || 'Internal server error' });
         }
     }
@@ -145,7 +163,9 @@ async function handleGetUsers(req: any, res: any) {
         adAccountName: u.ad_account_name || '',
         lastActive: u.last_active || u.created_at || new Date().toISOString(),
         campaignCount: campaignCounts[u.fb_id] || 0,
-        isAllowed: u.is_allowed !== false // default true if null/undefined
+        isAllowed: u.is_allowed !== false, // default true if null/undefined
+        subscriptionExpiresAt: u.subscription_expires_at || null,
+        subscriptionStatus: u.subscription_status || 'active'
     }));
 
     return res.status(200).json({ users: formattedUsers, total: formattedUsers.length });
@@ -425,4 +445,36 @@ async function handleLogCampaign(req: any, res: any) {
 
     console.log(`[Admin API] Campaign ${id} logged for user ${fbUserId}`);
     return res.status(200).json({ success: true });
+}
+
+// Admin: set (or clear) a user's subscription expiry date
+async function handleSetExpiry(req: any, res: any) {
+    const { fbId, expiresAt } = req.body || {};
+    if (!fbId) {
+        return res.status(400).json({ error: 'Missing fbId in request body' });
+    }
+    let value: string | null = null;
+    if (expiresAt) {
+        const d = new Date(expiresAt);
+        if (isNaN(d.getTime())) {
+            return res.status(400).json({ error: 'Invalid expiresAt date' });
+        }
+        value = d.toISOString();
+    }
+
+    const update: Record<string, any> = { subscription_expires_at: value };
+    if (value && new Date(value).getTime() > Date.now()) update.subscription_status = 'active';
+
+    const { error } = await supabase
+        .from('tracked_users')
+        .update(update)
+        .eq('fb_id', fbId);
+
+    if (error) {
+        console.error(`Supabase error setting subscription_expires_at for ${fbId}:`, error);
+        return res.status(500).json({ error: error.message });
+    }
+
+    console.log(`[Admin API] User ${fbId} subscription_expires_at set to ${value}`);
+    return res.status(200).json({ success: true, fbId, subscriptionExpiresAt: value, subscriptionStatus: update.subscription_status });
 }

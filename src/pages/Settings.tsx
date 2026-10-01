@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useSettings } from '../App';
 import { useToast } from '../contexts/ToastContext';
 import { AiProvider } from '../types';
-import { Save, Key, Shield, Info, RefreshCw, Server, Eye, EyeOff, Download, Upload, FileJson, Send, Copy, Check, Bot, ChevronDown, ChevronUp } from 'lucide-react';
+import { Save, Key, Shield, Info, RefreshCw, Server, Eye, EyeOff, Download, Upload, FileJson, Send, Copy, Check, Bot, ChevronDown, ChevronUp, CreditCard, Calendar, XCircle } from 'lucide-react';
 import { getAvailableModels } from '../services/aiService';
 import { getPages, getPixels } from '../services/metaService';
 
@@ -22,6 +22,62 @@ const Settings: React.FC = () => {
   const [loadingPixels, setLoadingPixels] = useState(false);
   const [copiedFbId, setCopiedFbId] = useState(false);
   const [showApiDocs, setShowApiDocs] = useState(false);
+
+  // Subscription (dummy payment phase)
+  type SubInfo = { expiresAt: string | null; status: string; active: boolean; daysLeft: number | null; priceMyr: number; paymentMode: string };
+  const [sub, setSub] = useState<SubInfo | null>(null);
+  const [subLoading, setSubLoading] = useState(false);
+  const [subBusy, setSubBusy] = useState<'topup' | 'cancel' | null>(null);
+  const [topupMonths, setTopupMonths] = useState(1);
+
+  const loadSubscription = async () => {
+    if (!settings.userId) return;
+    setSubLoading(true);
+    try {
+      const res = await fetch(`/api/settings-api?action=subscription&fbId=${encodeURIComponent(settings.userId)}`);
+      const data = await res.json();
+      if (!data.error) setSub(data);
+    } catch (e) {
+      console.warn('Failed to load subscription', e);
+    } finally {
+      setSubLoading(false);
+    }
+  };
+
+  useEffect(() => { loadSubscription(); }, [settings.userId]);
+
+  const handleTopup = async () => {
+    if (!settings.userId) return;
+    const price = (sub?.priceMyr || 50) * topupMonths;
+    if (!window.confirm(`Top up ${topupMonths} month(s) for RM${price}?\n\n(DUMMY payment — no real charge yet)`)) return;
+    setSubBusy('topup');
+    try {
+      const res = await fetch('/api/settings-api?action=subscription-topup', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ fbId: settings.userId, months: topupMonths })
+      });
+      const data = await res.json();
+      if (data.success) { setSub(data); showToast(`Top-up success (dummy): +${topupMonths} month(s)`, 'success'); }
+      else showToast(data.error || 'Top-up failed', 'error');
+    } catch (e) { showToast('Network error during top-up', 'error'); }
+    finally { setSubBusy(null); }
+  };
+
+  const handleCancelSub = async () => {
+    if (!settings.userId) return;
+    if (!window.confirm('Cancel subscription? You keep access until the current expiry date.')) return;
+    setSubBusy('cancel');
+    try {
+      const res = await fetch('/api/settings-api?action=subscription-cancel', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ fbId: settings.userId })
+      });
+      const data = await res.json();
+      if (data.success) { setSub(data); showToast('Subscription cancelled. Access remains until expiry.', 'success'); }
+      else showToast(data.error || 'Cancel failed', 'error');
+    } catch (e) { showToast('Network error during cancel', 'error'); }
+    finally { setSubBusy(null); }
+  };
 
   useEffect(() => {
     const fetchModels = async () => {
@@ -279,6 +335,74 @@ const Settings: React.FC = () => {
         </div>
         */}
 
+        {/* Subscription */}
+        <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm">
+          <h2 className="text-lg font-bold text-slate-800 mb-1 flex items-center gap-2">
+            <CreditCard size={20} className="text-indigo-600" /> Subscription
+          </h2>
+          <p className="text-sm text-slate-500 mb-4">RM{sub?.priceMyr || 50}/month — unlocks the API (AI agent / Codex) and all features.</p>
+
+          {sub?.paymentMode === 'disabled' && (
+            <div className="bg-amber-50 border border-amber-200 text-amber-800 text-xs px-3 py-2 rounded-lg mb-4">
+              Online top-up is not available yet. Contact admin to renew your subscription.
+            </div>
+          )}
+          {sub?.paymentMode === 'dummy' && (
+            <div className="bg-amber-50 border border-amber-200 text-amber-800 text-xs px-3 py-2 rounded-lg mb-4">
+              Test mode: payment is a DUMMY. No real money is charged yet.
+            </div>
+          )}
+
+          {!settings.userId ? (
+            <p className="text-sm text-slate-500">Connect your Meta account to manage your subscription.</p>
+          ) : subLoading && !sub ? (
+            <p className="text-sm text-slate-500">Loading subscription...</p>
+          ) : (
+            <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+              <div className="flex-1 flex items-center gap-2 bg-slate-50 border border-slate-200 rounded-lg px-4 py-2.5">
+                <Calendar size={16} className="text-slate-400" />
+                <span className="text-sm text-slate-500">Expiry:</span>
+                <span className="text-sm font-semibold text-slate-800">
+                  {sub?.expiresAt
+                    ? new Date(sub.expiresAt).toLocaleDateString('en-MY', { year: 'numeric', month: 'short', day: 'numeric' })
+                    : 'Not set'}
+                </span>
+                {sub?.expiresAt && (
+                  <span className={`ml-auto text-xs font-medium px-2 py-0.5 rounded-full border ${
+                    !sub.active ? 'bg-red-50 text-red-600 border-red-200'
+                    : sub.status === 'cancelled' ? 'bg-amber-50 text-amber-700 border-amber-200'
+                    : 'bg-green-50 text-green-600 border-green-200'}`}>
+                    {!sub.active ? 'Expired' : sub.status === 'cancelled' ? `Cancelled · ${sub.daysLeft}d left` : `Active · ${sub.daysLeft}d left`}
+                  </span>
+                )}
+              </div>
+              <select
+                value={topupMonths}
+                onChange={(e) => setTopupMonths(parseInt(e.target.value, 10))}
+                className="border border-slate-200 rounded-lg px-3 py-2.5 text-sm bg-white"
+              >
+                {[1, 3, 6, 12].map(m => <option key={m} value={m}>{m} month{m > 1 ? 's' : ''} · RM{m * (sub?.priceMyr || 50)}</option>)}
+              </select>
+              <button
+                onClick={handleTopup}
+                disabled={subBusy !== null || sub?.paymentMode !== 'dummy'}
+                className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-indigo-600 text-white text-sm font-semibold hover:bg-indigo-700 disabled:opacity-50"
+              >
+                <CreditCard size={16} /> {subBusy === 'topup' ? 'Processing...' : 'Top Up'}
+              </button>
+              {sub?.expiresAt && sub.status !== 'cancelled' && sub.active && (
+                <button
+                  onClick={handleCancelSub}
+                  disabled={subBusy !== null}
+                  className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg border border-red-200 text-red-600 bg-red-50 text-sm font-semibold hover:bg-red-100 disabled:opacity-50"
+                >
+                  <XCircle size={16} /> {subBusy === 'cancel' ? 'Cancelling...' : 'Cancel Subscription'}
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+
         {/* AI Agent Configuration */}
         <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm relative overflow-hidden">
           <div className="absolute top-0 right-0 w-32 h-32 bg-indigo-50 rounded-full blur-3xl -mr-10 -mt-10 opacity-60"></div>
@@ -369,7 +493,10 @@ The proxy handles standard actions exactly like Meta Graph API.
 - If a task requires \`graphPath: "{ad_id}/comments"\`, you just send the message in \`params\`.
 - If a task requires updating budget, send \`graphPath: "{adset_id}"\` and \`params: { daily_budget: 5000 }\`.
 
-Always analyze the response. If \`"error"\` is present, handle it gracefully and inform the user.`}
+Always analyze the response. If \`"error"\` is present, handle it gracefully and inform the user.
+
+### 4. SUBSCRIPTION
+API access requires an active Ads Rocket subscription (RM50/month). If the proxy returns HTTP 402, the subscription has expired — tell the user to top up in Ads Rocket > Settings > Subscription.`}
                 </pre>
               </div>
             )}

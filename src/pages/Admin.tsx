@@ -50,6 +50,8 @@ const AdminPage: React.FC = () => {
     const [activeTab, setActiveTab] = useState<'users' | 'campaigns'>('users');
     const [expandedUser, setExpandedUser] = useState<string | null>(null);
     const [togglingId, setTogglingId] = useState<string | null>(null);
+    const [expiryDrafts, setExpiryDrafts] = useState<Record<string, string>>({});
+    const [savingExpiryId, setSavingExpiryId] = useState<string | null>(null);
 
     const fetchData = async () => {
         setLoading(true);
@@ -121,6 +123,43 @@ const AdminPage: React.FC = () => {
         } finally {
             setTogglingId(null);
         }
+    };
+
+    const toDateInput = (iso?: string | null) => iso ? new Date(new Date(iso).getTime() + 8 * 60 * 60 * 1000).toISOString().slice(0, 10) : '';
+
+    const handleSaveExpiry = async (user: TrackedUser, clear = false) => {
+        const draft = expiryDrafts[user.fbId] ?? toDateInput(user.subscriptionExpiresAt);
+        // Store end of selected day (MYT, UTC+8)
+        const expiresAt = clear || !draft ? null : new Date(`${draft}T23:59:59+08:00`).toISOString();
+        setSavingExpiryId(user.fbId);
+        try {
+            const res = await fetch('/api/admin-api?action=set-expiry', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${password}` },
+                body: JSON.stringify({ fbId: user.fbId, expiresAt })
+            });
+            const data = await res.json();
+            if (data.success) {
+                setUsers(prev => prev.map(u => u.fbId === user.fbId
+                    ? { ...u, subscriptionExpiresAt: data.subscriptionExpiresAt, subscriptionStatus: data.subscriptionStatus || u.subscriptionStatus }
+                    : u));
+                setExpiryDrafts(prev => { const n = { ...prev }; delete n[user.fbId]; return n; });
+            } else {
+                setError(data.error || 'Failed to update expiry.');
+            }
+        } catch (e: any) {
+            setError('Network error updating expiry.');
+        } finally {
+            setSavingExpiryId(null);
+        }
+    };
+
+    const subBadge = (user: TrackedUser) => {
+        if (!user.subscriptionExpiresAt) return { label: 'No expiry', cls: 'bg-slate-100 text-slate-500 border-slate-200' };
+        const expired = new Date(user.subscriptionExpiresAt).getTime() < Date.now();
+        if (expired) return { label: 'Expired', cls: 'bg-red-50 text-red-600 border-red-200' };
+        if (user.subscriptionStatus === 'cancelled') return { label: 'Cancelled', cls: 'bg-amber-50 text-amber-700 border-amber-200' };
+        return { label: 'Subscribed', cls: 'bg-indigo-50 text-indigo-600 border-indigo-200' };
     };
 
     const handleLogin = (e: React.FormEvent) => {
@@ -349,6 +388,11 @@ const AdminPage: React.FC = () => {
                                                 </p>
                                             </div>
 
+                                            {/* Subscription Badge */}
+                                            <div className={`hidden sm:flex items-center text-xs font-medium px-2.5 py-1 rounded-full border ${subBadge(user).cls}`}>
+                                                {subBadge(user).label}
+                                            </div>
+
                                             {/* Access Status Badge */}
                                             <div className={`flex items-center gap-1.5 text-xs font-medium px-2.5 py-1 rounded-full ${
                                                 user.isAllowed !== false
@@ -402,6 +446,35 @@ const AdminPage: React.FC = () => {
                                                         <span>{formatDate(user.tokenExpiresAt)}</span>
                                                     </div>
                                                 )}
+                                                <div className="flex flex-wrap items-center gap-2 text-slate-600" onClick={(e) => e.stopPropagation()}>
+                                                    <Calendar size={14} className="text-slate-400" />
+                                                    <span className="font-medium">Subscription Expiry:</span>
+                                                    <input
+                                                        type="date"
+                                                        value={expiryDrafts[user.fbId] ?? toDateInput(user.subscriptionExpiresAt)}
+                                                        onChange={(e) => setExpiryDrafts(prev => ({ ...prev, [user.fbId]: e.target.value }))}
+                                                        className="border border-slate-200 rounded-lg px-2 py-1 text-sm"
+                                                    />
+                                                    <button
+                                                        onClick={() => handleSaveExpiry(user)}
+                                                        disabled={savingExpiryId === user.fbId}
+                                                        className="px-3 py-1 rounded-lg text-xs font-semibold bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-50"
+                                                    >
+                                                        {savingExpiryId === user.fbId ? 'Saving...' : 'Save'}
+                                                    </button>
+                                                    {user.subscriptionExpiresAt && (
+                                                        <button
+                                                            onClick={() => handleSaveExpiry(user, true)}
+                                                            disabled={savingExpiryId === user.fbId}
+                                                            className="px-3 py-1 rounded-lg text-xs font-semibold border border-slate-200 text-slate-600 hover:bg-slate-100 disabled:opacity-50"
+                                                        >
+                                                            Clear
+                                                        </button>
+                                                    )}
+                                                    <span className="text-xs text-slate-400">
+                                                        {user.subscriptionExpiresAt ? `(${formatDate(user.subscriptionExpiresAt)}, ${user.subscriptionStatus || 'active'})` : '(not enforced)'}
+                                                    </span>
+                                                </div>
                                                 <div className="flex items-center gap-2 text-slate-400 text-xs font-mono">
                                                     FB ID: {user.fbId}
                                                 </div>

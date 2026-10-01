@@ -200,6 +200,8 @@ export interface TrackedUser {
   lastActive: string;
   campaignCount?: number;
   isAllowed?: boolean;
+  subscriptionExpiresAt?: string | null;
+  subscriptionStatus?: 'active' | 'cancelled' | string;
 }
 
 export interface TrackedCampaign {

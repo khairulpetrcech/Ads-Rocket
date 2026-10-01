@@ -124,11 +124,16 @@ export default async function handler(req: any, res: any) {
         }
 
         // Check if user is allowed
-        const { data: userRecord } = await supabase
+        const { data: userRecord, error: userReadError } = await supabase
             .from('tracked_users')
-            .select('is_allowed')
+            .select('is_allowed, subscription_expires_at')
             .eq('fb_id', fbId)
             .maybeSingle();
+
+        if (userReadError) {
+            console.error('[Meta Proxy] Subscription lookup failed:', userReadError.code);
+            return res.status(503).json({ error: 'Subscription check unavailable. Please try again later.' });
+        }
 
         // BLOCK if:
         // 1. User doesn't exist in our DB (Never connected/registered)
@@ -138,6 +143,14 @@ export default async function handler(req: any, res: any) {
                 error: !userRecord 
                     ? 'User not registered with Ads Rocket. Please connect your account first.' 
                     : 'Not allowed to use Ads Rocket API. Please contact admin.' 
+            });
+        }
+
+        // Block if subscription expired (NULL expiry = legacy user, not enforced)
+        if (userRecord.subscription_expires_at && new Date(userRecord.subscription_expires_at).getTime() < Date.now()) {
+            return res.status(402).json({
+                error: 'Ads Rocket subscription expired. Please top up (RM50/month) in Settings to continue using the API.',
+                subscription_expires_at: userRecord.subscription_expires_at
             });
         }
 

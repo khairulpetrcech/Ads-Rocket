@@ -97,5 +97,85 @@ export default async function handler(req: any, res: any) {
         }
     }
 
+    // ========== SUBSCRIPTION (DUMMY PAYMENT) ==========
+    // GET  ?action=subscription&fbId=xxx
+    // POST ?action=subscription-topup   body: { fbId, months }
+    // POST ?action=subscription-cancel  body: { fbId }
+    if (action === 'subscription' || action === 'subscription-topup' || action === 'subscription-cancel') {
+        try {
+            if (action === 'subscription' && req.method === 'GET') {
+                const { fbId } = req.query;
+                if (!fbId) return res.status(400).json({ error: 'Missing fbId parameter' });
+                const { data, error } = await supabase.from('tracked_users')
+                    .select('subscription_expires_at, subscription_status').eq('fb_id', fbId).maybeSingle();
+                if (error) return res.status(500).json({ error: error.message });
+                if (!data) return res.status(404).json({ error: 'User not registered' });
+                return res.status(200).json(formatSubscription(data));
+            }
+
+            if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST' });
+            const { fbId } = req.body || {};
+            if (!fbId) return res.status(400).json({ error: 'Missing fbId in request body' });
+
+            const { data: user, error: readErr } = await supabase.from('tracked_users')
+                .select('subscription_expires_at, subscription_status').eq('fb_id', fbId).maybeSingle();
+            if (readErr) return res.status(500).json({ error: readErr.message });
+            if (!user) return res.status(404).json({ error: 'User not registered' });
+
+            if (action === 'subscription-cancel') {
+                const { error } = await supabase.from('tracked_users')
+                    .update({ subscription_status: 'cancelled' }).eq('fb_id', fbId);
+                if (error) return res.status(500).json({ error: error.message });
+                return res.status(200).json({ success: true, ...formatSubscription({ ...user, subscription_status: 'cancelled' }) });
+            }
+
+            // subscription-topup — DUMMY: no real charge until a payment gateway is wired in
+            if (PAYMENT_MODE !== 'dummy') {
+                return res.status(501).json({ error: 'Online top-up is not available yet. Contact admin to renew your subscription.' });
+            }
+            const months = Math.min(Math.max(parseInt(req.body.months, 10) || 1, 1), 12);
+            const now = Date.now();
+            const current = user.subscription_expires_at ? new Date(user.subscription_expires_at).getTime() : 0;
+            const base = Math.max(now, current);
+            const newExpiry = new Date(base + months * 30 * 24 * 60 * 60 * 1000).toISOString();
+            const amount = months * SUBSCRIPTION_PRICE_MYR;
+
+            const { error: updErr } = await supabase.from('tracked_users')
+                .update({ subscription_expires_at: newExpiry, subscription_status: 'active' }).eq('fb_id', fbId);
+            if (updErr) return res.status(500).json({ error: updErr.message });
+
+            await supabase.from('subscription_payments').insert({
+                fb_id: fbId, months, amount_myr: amount, provider: 'dummy', status: 'paid', new_expires_at: newExpiry
+            });
+
+            return res.status(200).json({
+                success: true, dummy: true, charged_myr: amount,
+                ...formatSubscription({ subscription_expires_at: newExpiry, subscription_status: 'active' })
+            });
+        } catch (error: any) {
+            return res.status(500).json({ error: error.message || 'Internal server error' });
+        }
+    }
+
     return res.status(404).json({ error: 'Not found or invalid action' });
+}
+
+const SUBSCRIPTION_PRICE_MYR = 50;
+// Dummy payments must be explicitly enabled outside production only.
+const PAYMENT_MODE = process.env.VERCEL_ENV === 'production'
+    ? 'disabled'
+    : (process.env.PAYMENT_MODE || 'disabled');
+
+function formatSubscription(row: any) {
+    const expiresAt: string | null = row.subscription_expires_at || null;
+    const status: string = row.subscription_status || 'active';
+    const msLeft = expiresAt ? new Date(expiresAt).getTime() - Date.now() : null;
+    return {
+        expiresAt,
+        status, // active | cancelled
+        active: expiresAt === null ? true : (msLeft as number) > 0, // null = legacy user, not enforced
+        daysLeft: msLeft === null ? null : Math.max(0, Math.ceil(msLeft / 86400000)),
+        priceMyr: SUBSCRIPTION_PRICE_MYR,
+        paymentMode: PAYMENT_MODE
+    };
 }
