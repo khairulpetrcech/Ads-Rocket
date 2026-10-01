@@ -161,10 +161,13 @@ export default async function handler(req: any, res: any) {
 }
 
 const SUBSCRIPTION_PRICE_MYR = 50;
-// Dummy payments must be explicitly enabled outside production only.
-const PAYMENT_MODE = process.env.VERCEL_ENV === 'production'
-    ? 'disabled'
-    : (process.env.PAYMENT_MODE || 'disabled');
+// 'billplz' when Billplz keys are set; dummy only if explicitly enabled outside production.
+const BILLPLZ_READY = Boolean(process.env.BILLPLZ_SECRET_KEY && process.env.BILLPLZ_COLLECTION_ID && process.env.BILLPLZ_X_SIGNATURE_KEY);
+const PAYMENT_MODE = BILLPLZ_READY
+    ? 'billplz'
+    : process.env.VERCEL_ENV === 'production'
+        ? 'disabled'
+        : (process.env.PAYMENT_MODE || 'disabled');
 
 function formatSubscription(row: any) {
     const expiresAt: string | null = row.subscription_expires_at || null;

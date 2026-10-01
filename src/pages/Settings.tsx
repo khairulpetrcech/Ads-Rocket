@@ -46,9 +46,39 @@ const Settings: React.FC = () => {
 
   useEffect(() => { loadSubscription(); }, [settings.userId]);
 
+  // Returning from Billplz: Billplz confirms the payment to the server in the background,
+  // so re-check a few times before showing the new expiry.
+  useEffect(() => {
+    const m = window.location.hash.match(/[?&]payment=(\w+)/);
+    if (!m) return;
+    const status = m[1];
+    window.history.replaceState(null, '', window.location.pathname + '#/settings');
+    if (status === 'success') {
+      showToast('Payment received. Updating your subscription...', 'success');
+      [2000, 6000, 12000].forEach(ms => setTimeout(loadSubscription, ms));
+    } else if (status === 'failed') {
+      showToast('Payment was not completed.', 'error');
+    }
+  }, []);
+
   const handleTopup = async () => {
     if (!settings.userId) return;
     const price = (sub?.priceMyr || 50) * topupMonths;
+    if (sub?.paymentMode === 'billplz') {
+      if (!window.confirm(`Top up ${topupMonths} month(s) for RM${price}?\n\nYou will be redirected to Billplz to pay.`)) return;
+      setSubBusy('topup');
+      try {
+        const res = await fetch('/api/billplz?action=create', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ fbId: settings.userId, months: topupMonths })
+        });
+        const data = await res.json();
+        if (data.billUrl) { window.location.href = data.billUrl; return; }
+        showToast(data.error || 'Could not start payment', 'error');
+      } catch (e) { showToast('Network error starting payment', 'error'); }
+      setSubBusy(null);
+      return;
+    }
     if (!window.confirm(`Top up ${topupMonths} month(s) for RM${price}?\n\n(DUMMY payment — no real charge yet)`)) return;
     setSubBusy('topup');
     try {
@@ -385,7 +415,7 @@ const Settings: React.FC = () => {
               </select>
               <button
                 onClick={handleTopup}
-                disabled={subBusy !== null || sub?.paymentMode !== 'dummy'}
+                disabled={subBusy !== null || (sub?.paymentMode !== 'dummy' && sub?.paymentMode !== 'billplz')}
                 className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-indigo-600 text-white text-sm font-semibold hover:bg-indigo-700 disabled:opacity-50"
               >
                 <CreditCard size={16} /> {subBusy === 'topup' ? 'Processing...' : 'Top Up'}
