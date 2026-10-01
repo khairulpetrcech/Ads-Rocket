@@ -149,7 +149,8 @@ export default async function handler(req: any, res: any) {
         // Block if subscription expired (NULL expiry = legacy user, not enforced)
         if (userRecord.subscription_expires_at && new Date(userRecord.subscription_expires_at).getTime() < Date.now()) {
             return res.status(402).json({
-                error: 'Ads Rocket subscription expired. Please top up (RM50/month) in Settings to continue using the API.',
+                error: 'Subscription expired. Please contact Ads Rocket admin.',
+                code: 'SUBSCRIPTION_EXPIRED',
                 subscription_expires_at: userRecord.subscription_expires_at
             });
         }

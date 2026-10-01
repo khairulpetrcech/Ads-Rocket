@@ -496,7 +496,7 @@ The proxy handles standard actions exactly like Meta Graph API.
 Always analyze the response. If \`"error"\` is present, handle it gracefully and inform the user.
 
 ### 4. SUBSCRIPTION
-API access requires an active Ads Rocket subscription (RM50/month). If the proxy returns HTTP 402, the subscription has expired — tell the user to top up in Ads Rocket > Settings > Subscription.`}
+API access requires an active Ads Rocket subscription (RM50/month). If the proxy returns HTTP 402 with code SUBSCRIPTION_EXPIRED, stop and show the user exactly: "Subscription expired. Please contact Ads Rocket admin."`}
                 </pre>
               </div>
             )}
