@@ -16,6 +16,7 @@
  */
 
 import { createClient } from '@supabase/supabase-js';
+import { createHash } from 'crypto';
 
 export const config = { maxDuration: 300 };
 
@@ -83,7 +84,114 @@ function logAudit(fbId: string, graphPath: string, method: string, success: bool
     })();
 }
 
+// ---------------------------------------------------------------------------
+// READ-ONLY KEY MODE
+// Server-to-server access authenticated by header `X-Read-Key`. The key maps
+// (via SHA-256 hash in table read_api_keys) to an fbId; the caller never
+// supplies fbId. Only Graph GET reads are forwarded. Anything that could
+// mutate (method override, batch) or leak tokens is rejected, and the access
+// token is scrubbed from every response (paging URLs included).
+// ---------------------------------------------------------------------------
+const READ_BLOCKED_PARAMS = new Set(['access_token', 'method', '_method', 'batch', 'appsecret_proof', 'fbid', 'graphpath', 'callback']);
+
+function scrubToken(value: any, token: string): any {
+    if (typeof value === 'string') {
+        if (value.includes('access_token=')) return '[REDACTED_URL]';
+        return token && value.includes(token) ? value.split(token).join('[REDACTED]') : value;
+    }
+    if (Array.isArray(value)) return value.map(v => scrubToken(v, token));
+    if (value && typeof value === 'object') {
+        const out: Record<string, any> = {};
+        for (const [k, v] of Object.entries(value)) {
+            if (/token/i.test(k)) continue;
+            if ((k === 'next' || k === 'previous') && typeof v === 'string') continue;
+            out[k] = scrubToken(v, token);
+        }
+        return out;
+    }
+    return value;
+}
+
+async function handleReadOnly(req: any, res: any, readKey: string) {
+    if (req.method !== 'GET') {
+        return res.status(405).json({ error: 'Read-only key: only GET is allowed.' });
+    }
+    const keyHash = createHash('sha256').update(readKey).digest('hex');
+    const { data: keyRow, error: keyErr } = await supabase
+        .from('read_api_keys')
+        .select('id, fb_id, allowed_accounts, active')
+        .eq('key_hash', keyHash)
+        .maybeSingle();
+    if (keyErr) {
+        console.error('[Meta Proxy RO] key lookup failed:', keyErr.code);
+        return res.status(503).json({ error: 'Key check unavailable.' });
+    }
+    if (!keyRow || keyRow.active !== true) {
+        return res.status(401).json({ error: 'Invalid read key.' });
+    }
+
+    const { graphPath: rawPath, fbId: _f, ...rest } = req.query || {};
+    const graphPath = String(rawPath || '').replace(/^\/+/, '');
+    if (!graphPath || !/^[A-Za-z0-9_\-\/\.]+$/.test(graphPath) || graphPath.includes('..')) {
+        return res.status(400).json({ error: 'Invalid graphPath.' });
+    }
+    if (/token|oauth/i.test(graphPath)) {
+        return res.status(403).json({ error: 'graphPath not allowed for read key.' });
+    }
+    const params: Record<string, string> = {};
+    for (const [k, v] of Object.entries(rest)) {
+        const key = String(k);
+        const val = Array.isArray(v) ? String(v[0]) : String(v);
+        if (READ_BLOCKED_PARAMS.has(key.toLowerCase()) || /token/i.test(key) || /token/i.test(val)) {
+            return res.status(403).json({ error: `Parameter not allowed for read key: ${key}` });
+        }
+        params[key] = val;
+    }
+    const allowed: string[] | null = Array.isArray(keyRow.allowed_accounts) && keyRow.allowed_accounts.length ? keyRow.allowed_accounts : null;
+    if (allowed) {
+        const head = graphPath.split('/')[0];
+        if (!allowed.includes(head)) {
+            return res.status(403).json({ error: 'Object not in allowed list for this read key.' });
+        }
+    }
+
+    const fbId = String(keyRow.fb_id);
+    const { data: userRecord } = await supabase
+        .from('tracked_users')
+        .select('is_allowed')
+        .eq('fb_id', fbId)
+        .maybeSingle();
+    if (!userRecord || userRecord.is_allowed === false) {
+        return res.status(403).json({ error: 'Account behind this key is not allowed.' });
+    }
+    const accessToken = await getAccessToken(fbId);
+    if (!accessToken) {
+        return res.status(401).json({ error: 'No access token found for this key.' });
+    }
+
+    const qs = new URLSearchParams({ ...params, access_token: accessToken });
+    const metaRes = await fetch(`${GRAPH_BASE}/${graphPath}?${qs.toString()}`, { method: 'GET' });
+    const text = await metaRes.text();
+    let data: any;
+    try { data = JSON.parse(text); } catch { data = { error: { message: 'Non-JSON response from Meta' } }; }
+    data = scrubToken(data, accessToken);
+    logAudit(fbId, graphPath, 'GET-READKEY', !data?.error, data?.error?.message);
+    void supabase.from('read_api_keys').update({ last_used_at: new Date().toISOString() }).eq('id', keyRow.id).then(() => {}, () => {});
+    return res.status(metaRes.status).json(data);
+}
+
 export default async function handler(req: any, res: any) {
+    // Read-only key mode (server-to-server). Never falls through to the full proxy.
+    const readKeyHeader = req.headers?.['x-read-key'];
+    if (readKeyHeader) {
+        try {
+            return await handleReadOnly(req, res, String(Array.isArray(readKeyHeader) ? readKeyHeader[0] : readKeyHeader));
+        } catch (error: any) {
+            console.error('[Meta Proxy RO] Error:', error?.message);
+            return res.status(500).json({ error: 'Internal server error' });
+        }
+    }
+
     // CORS
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
